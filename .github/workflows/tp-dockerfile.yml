@@ -1,0 +1,91 @@
+name: TP Dockerfile
+on:
+  push:
+    branches: [tp-docker]
+    paths: ['.github/workflows/tp-dockerfile.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  dockerfile:
+    runs-on: ubuntu-latest
+    steps:
+    - run: |
+      cat > tp.sh <<'FIN'
+      PS4='$ '; set -x
+      mkdir -p ex1/site ex2 ex3 ex4 ex6
+      echo '<h1>Mon premier Dockerfile</h1>' > ex1/site/index.html
+      printf 'FROM nginx:alpine\nLABEL org.opencontainers.image.authors="Brahim Bayi"\nCOPY site/ /usr/share/nginx/html/\nEXPOSE 80\n' > ex1/Dockerfile
+      docker build -q -t monsite:1.0 ex1
+      docker run -d --name site -p 8080:80 monsite:1.0
+      sleep 2; curl -s localhost:8080
+      docker image inspect --format '{{.Config.Labels}}' monsite:1.0
+      docker history monsite:1.0
+      docker rm -f site
+      grep -v EXPOSE ex1/Dockerfile > ex1/sans-expose
+      docker build -q -t monsite:2.0 -f ex1/sans-expose ex1
+      docker run -d --name site -p 8080:80 monsite:2.0
+      sleep 2; curl -s localhost:8080
+      docker rm -f site
+      cd ex2
+      printf 'FROM alpine:3.20\nCMD ["echo", "Bonjour le monde"]\n' > cmd
+      printf 'FROM alpine:3.20\nENTRYPOINT ["echo", "Bonjour"]\nCMD ["le monde"]\n' > entry
+      printf 'FROM alpine:3.20\nCMD ping localhost\n' > shell
+      printf 'FROM alpine:3.20\nCMD ["ping", "localhost"]\n' > exec
+      docker build -q -t salut:cmd -f cmd .
+      docker run --rm salut:cmd
+      docker run --rm salut:cmd date
+      docker build -q -t salut:entry -f entry .
+      docker run --rm salut:entry
+      docker run --rm salut:entry les ingénieurs
+      docker build -q -t ping:shell -f shell .
+      docker build -q -t ping:exec -f exec .
+      docker run -d --name p1 ping:shell
+      docker run -d --name p2 ping:exec
+      docker exec p1 ps
+      docker exec p2 ps
+      time docker stop p1
+      time docker stop p2
+      docker rm -f p1 p2
+      cd ../ex3
+      printf 'ARG ALPINE_VERSION=3.20\nFROM alpine:${ALPINE_VERSION}\nARG BUILD_DATE=inconnue\nENV APP_ENV=production\nENV APP_MESSAGE="Image construite le ${BUILD_DATE}"\nCMD ["sh", "-c", "echo Environnement : $APP_ENV ; echo $APP_MESSAGE ; cat /etc/alpine-release"]\n' > Dockerfile
+      docker build -q -t params:1 .
+      docker run --rm params:1
+      docker build -q -t params:2 --build-arg ALPINE_VERSION=3.19 --build-arg BUILD_DATE=2026-11-12 .
+      docker run --rm params:2
+      docker run --rm -e APP_ENV=recette params:2
+      cd ../ex4
+      echo '{"name":"api-salles","version":"1.0.0","main":"server.js","dependencies":{"express":"^4.19.2"}}' > package.json
+      echo 'const app = require("express")(); app.get("/", (q, r) => r.json({message: "API des salles", conteneur: require("os").hostname()})); app.listen(3000);' > server.js
+      printf 'FROM node:20-alpine\nWORKDIR /app\nCOPY . .\nRUN npm install --omit=dev\nEXPOSE 3000\nCMD ["node", "server.js"]\n' > Dockerfile.lent
+      printf 'FROM node:20-alpine\nWORKDIR /app\nCOPY package*.json ./\nRUN npm install --omit=dev\nCOPY . .\nEXPOSE 3000\nCMD ["node", "server.js"]\n' > Dockerfile
+      docker build -q -t api:lent -f Dockerfile.lent .
+      sed -i 's/salles/salles v2/' server.js
+      time docker build --progress=plain -t api:lent -f Dockerfile.lent . 2>&1 | grep -E 'CACHED|DONE|\[[0-9]'
+      docker build -q -t api:rapide .
+      sed -i 's/v2/v3/' server.js
+      time docker build --progress=plain -t api:rapide . 2>&1 | grep -E 'CACHED|DONE|\[[0-9]'
+      docker run -d --name api -p 3000:3000 api:rapide
+      sleep 3; curl -s localhost:3000
+      docker rm -f api
+      npm install --silent
+      mkdir -p logs; echo debug > logs/app.log; echo DB_PASSWORD=secret123 > .env
+      docker build --no-cache --progress=plain -t api:ctx . 2>&1 | grep 'transferring context'
+      docker run --rm api:ctx ls -a /app
+      printf 'node_modules\nnpm-debug.log\nlogs\n.env\n.git\nDockerfile*\n.dockerignore\n' > .dockerignore
+      docker build --no-cache --progress=plain -t api:ctx . 2>&1 | grep 'transferring context'
+      docker run --rm api:ctx ls -a /app
+      for t in 3.12 3.12-slim 3.12-alpine; do docker pull -q python:$t; done
+      docker images python
+      cd ../ex6
+      printf 'FROM debian:bookworm-slim\nRUN apt-get update\nRUN apt-get install -y curl\nRUN rm -rf /var/lib/apt/lists/*\n' > gros
+      printf 'FROM debian:bookworm-slim\nRUN apt-get update && apt-get install -y --no-install-recommends curl && rm -rf /var/lib/apt/lists/*\n' > leger
+      docker build -q -t curl:gros -f gros .
+      docker build -q -t curl:leger -f leger .
+      docker images curl
+      docker history curl:gros
+      docker history curl:leger
+      FIN
+      bash tp.sh > log.txt 2>&1 || true
+      cat log.txt
+      (echo '```'; cat log.txt; echo '```') >> "$GITHUB_STEP_SUMMARY"
