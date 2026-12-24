@@ -1,0 +1,60 @@
+name: TP Docker
+on:
+  push:
+    branches: [tp-docker]
+    paths: ['.github/workflows/tp-docker.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+    - run: |
+      cat > tp.sh <<'FIN'
+      PS4='$ '; set -x
+      docker version
+      docker run --rm hello-world
+      docker search --limit 5 nginx
+      docker pull -q nginx:alpine
+      docker pull -q nginx:latest
+      docker images
+      docker image inspect --format '{{json .Config.Cmd}} {{json .Config.ExposedPorts}} {{json .Config.Env}}' nginx:alpine
+      docker history nginx:alpine
+      docker rmi nginx:latest
+      docker run --rm ubuntu:24.04 bash -c 'head -4 /etc/os-release; ps aux; hostname; ls /home'
+      docker run -d --name web -p 8080:80 nginx:alpine
+      sleep 3
+      docker ps
+      curl -s localhost:8080
+      docker logs web
+      docker stats --no-stream web
+      docker exec web sh -c 'echo "<h1>Bonjour depuis mon conteneur</h1>" > /usr/share/nginx/html/index.html'
+      curl -s localhost:8080
+      docker run -d --name web2 -p 8081:80 nginx:alpine
+      docker stop web2
+      docker ps
+      docker ps -a
+      docker start web2
+      docker rm web2
+      docker rm -f web2
+      docker run --name essai alpine sh -c 'echo important > /donnee.txt'
+      docker rm essai
+      docker run --rm alpine cat /donnee.txt
+      docker volume create donnees
+      docker run --rm -v donnees:/data alpine sh -c 'echo important > /data/note.txt'
+      docker run --rm -v donnees:/data alpine cat /data/note.txt
+      docker volume ls
+      docker volume inspect donnees
+      docker commit -m "Page d'accueil personnalisée" web nginx-perso:1.0
+      docker run -d --name copie -p 8083:80 nginx-perso:1.0
+      sleep 2
+      curl -s localhost:8083
+      docker images nginx-perso
+      docker rm -f web copie
+      docker volume rm donnees
+      docker ps -a
+      FIN
+      bash tp.sh > log.txt 2>&1 || true
+      cat log.txt
+      (echo '```'; cat log.txt; echo '```') >> "$GITHUB_STEP_SUMMARY"
